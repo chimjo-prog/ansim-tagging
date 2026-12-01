@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>안심태깅 시연 제어기</title>
+  <style>
+    body { font-family: 'Malgun Gothic', sans-serif; background: #f3f4f6; margin: 0; padding: 16px; display: flex; justify-content: center; }
+    .container { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 14px; }
+    .header { background: #1e242b; color: #fff; padding: 16px 20px; border-radius: 14px; display: flex; justify-content: space-between; align-items: center; }
+    .header h1 { font-size: 18px; margin: 0; }
+    .badge { background: #0ea5e9; color: #fff; font-size: 12px; font-weight: bold; padding: 4px 10px; border-radius: 20px; }
+    .monitor { background: #1e242b; padding: 16px; border-radius: 14px; color: #fff; }
+    .lcd-box { background: #0f291e; border: 2px solid #22c55e; border-radius: 10px; padding: 14px; color: #4ade80; font-weight: bold; font-size: 16px; margin-bottom: 12px; line-height: 1.5; }
+    .status-row { display: flex; gap: 10px; }
+    .status-pill { flex: 1; background: #2c343f; padding: 10px 12px; border-radius: 8px; font-size: 13px; display: flex; align-items: center; gap: 8px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #6b7280; }
+    .dot.yellow { background: #facc15; box-shadow: 0 0 8px #facc15; }
+    .dot.green { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .card { background: #fff; padding: 16px; border-radius: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+    .card-title { font-size: 14px; font-weight: bold; color: #111827; margin-bottom: 12px; }
+    .grid-4, .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    button { border: 1px solid #d1d5db; background: #f9fafb; padding: 14px 8px; border-radius: 10px; font-size: 15px; font-weight: bold; cursor: pointer; transition: 0.15s; }
+    button.active { background: #e0f2fe; border: 2px solid #0284c7; color: #0369a1; }
+    .btn-arrive { background: #2563eb; color: #fff; border: none; }
+    .btn-depart { background: #f59e0b; color: #fff; border: none; }
+    .btn-reset { width: 100%; background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
+    .sub-info { text-align: center; font-size: 12px; color: #6b7280; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>안심태깅 시연 제어기</h1>
+      <span class="badge">목적지: 동대문역사문화공원</span>
+    </div>
+
+    <div class="monitor">
+      <div class="lcd-box" id="lcdDisplay">대기 중... (역을 선택하세요)</div>
+      <div class="status-row">
+        <div class="status-pill"><span class="dot" id="ledDot"></span><span id="ledText">LED: 꺼짐</span></div>
+        <div class="status-pill"><span class="dot" id="vibeDot"></span><span id="vibeText">진동: 대기</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">1. 시뮬레이션 역 선택 (4호선 하행)</div>
+      <div class="grid-4">
+        <button type="button" onclick="selectStation('한성대입구', this)">한성대입구</button>
+        <button type="button" onclick="selectStation('혜화', this)">혜화</button>
+        <button type="button" onclick="selectStation('동대문', this)">동대문</button>
+        <button type="button" onclick="selectStation('동역사', this)">동역사</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">2. 열차 상태 실행</div>
+      <div class="grid-2">
+        <button type="button" class="btn-arrive" onclick="runAction('ARRIVE')">역 도착</button>
+        <button type="button" class="btn-depart" onclick="runAction('DEPART')">역 출발</button>
+      </div>
+      <div class="sub-info" id="selectedInfo">선택됨: 없음</div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">3. 하차 감지 및 초기화</div>
+      <button type="button" class="btn-reset" onclick="resetSystem()">승객 하차 완료 (전체 초기화)</button>
+    </div>
+  </div>
+
+  <script>
+    // 본인의 Firebase Realtime Database URL (끝에 / 없이 입력)
+    const FIREBASE_URL = "https://ansim-tagging-default-rtdb.asia-southeast1.firebasedatabase.app";
+
+    let currentStation = "";
+
+    function selectStation(station, btn) {
+      currentStation = station;
+      document.querySelectorAll('.grid-4 button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('selectedInfo').innerText = `선택됨: [${station}]`;
+    }
+
+    async function sendToFirebase(payload) {
+      try {
+        const res = await fetch(`${FIREBASE_URL}/seat1.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+
+        if (!res.ok) {
+          const errText = await res.text();
+          throw new Error(`HTTP ${res.status} - ${errText}`);
+        }
+      } catch (e) {
+        alert("Firebase 전송 오류: " + e.message);
+      }
+    }
+
+    function runAction(type) {
+      if (!currentStation) {
+        alert("먼저 위에서 역을 선택해 주세요.");
+        return;
+      }
+
+      let lcd1 = "", lcd2 = "", koText = "", led = "NONE", vibe = false;
+
+      if (currentStation === "한성대입구") {
+        lcd1 = "DEST: DDP (Line4)";
+        lcd2 = "3 Stops Left";
+        koText = `[한성대입구 ${type === 'ARRIVE' ? '도착' : '출발'}] 남은 3역 (대기)`;
+        led = "NONE";
+        vibe = false;
+      } else if (currentStation === "혜화") {
+        lcd1 = "NOW: Hyehwa";
+        lcd2 = "2 Stops Left";
+        koText = `[혜화 ${type === 'ARRIVE' ? '도착' : '출발'}] 남은 2역 - 노란 LED 점등`;
+        led = "YELLOW";
+        vibe = false;
+      } else if (currentStation === "동대문") {
+        lcd1 = "NOW: Dongdaemun";
+        lcd2 = "1 Stop! READY";
+        koText = `[동대문 ${type === 'ARRIVE' ? '도착' : '출발'}] 남은 1역 - 초록 LED + 진동`;
+        led = "GREEN";
+        vibe = true;
+      } else if (currentStation === "동역사") {
+        lcd1 = "ARRIVED: DDP!";
+        lcd2 = "Please Exit Now";
+        koText = `[동대문역사문화공원 도착] 하차 안내 중`;
+        led = "GREEN";
+        vibe = true;
+      }
+
+      updateUI(koText, led, vibe);
+      sendToFirebase({ station: currentStation, action: type, lcd1, lcd2, led, vibe });
+    }
+
+    function resetSystem() {
+      currentStation = "";
+      document.querySelectorAll('.grid-4 button').forEach(b => b.classList.remove('active'));
+      document.getElementById('selectedInfo').innerText = "선택됨: 없음";
+      updateUI("대기 중... (역을 선택하세요)", "NONE", false);
+      sendToFirebase({
+        station: "",
+        action: "RESET",
+        lcd1: "Ansim Tagging",
+        lcd2: "Waiting...",
+        led: "NONE",
+        vibe: false
+      });
+    }
+
+    function updateUI(koText, led, vibe) {
+      document.getElementById('lcdDisplay').innerText = koText;
+      const ledDot = document.getElementById('ledDot');
+      const ledText = document.getElementById('ledText');
+      const vibeDot = document.getElementById('vibeDot');
+      const vibeText = document.getElementById('vibeText');
+
+      ledDot.className = "dot";
+      if (led === "YELLOW") { ledDot.classList.add("yellow"); ledText.innerText = "LED: 노랑 켜짐"; }
+      else if (led === "GREEN") { ledDot.classList.add("green"); ledText.innerText = "LED: 초록 켜짐"; }
+      else { ledText.innerText = "LED: 꺼짐"; }
+
+      vibeDot.className = vibe ? "dot green" : "dot";
+      vibeText.innerText = vibe ? "진동: 작동 중" : "진동: 대기";
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      sendToFirebase({
+        station: "",
+        action: "INIT",
+        lcd1: "Ansim Tagging",
+        lcd2: "Waiting...",
+        led: "NONE",
+        vibe: false
+      });
+    });
+  </script>
+</body>
+</html>
